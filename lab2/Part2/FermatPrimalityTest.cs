@@ -2,10 +2,6 @@ using System.Numerics;
 
 namespace CryptographyLab2;
 
-/// <summary>
-/// Fermat's test. The 1/2 per-round value only selects an iteration count:
-/// Carmichael numbers have no corresponding universal error guarantee.
-/// </summary>
 public class FermatPrimalityTest(NumberTheoryService numberTheory)
     : PrimalityTestBase(numberTheory)
 {

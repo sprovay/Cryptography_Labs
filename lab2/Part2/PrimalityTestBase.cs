@@ -2,10 +2,6 @@ using System.Numerics;
 
 namespace CryptographyLab2;
 
-/// <summary>
-/// Template method: validate, handle trivial cases, choose independent witnesses,
-/// and let a subclass decide whether each witness passes its test.
-/// </summary>
 public abstract class PrimalityTestBase : IPrimalityTest
 {
     protected PrimalityTestBase(NumberTheoryService numberTheory)
@@ -15,10 +11,6 @@ public abstract class PrimalityTestBase : IPrimalityTest
 
     protected NumberTheoryService NumberTheory { get; }
 
-    /// <summary>
-    /// Factor used to choose the number of rounds. It is an error bound for
-    /// Solovay-Strassen and Miller-Rabin, but only a heuristic for Fermat.
-    /// </summary>
     protected abstract double SingleRoundErrorBound { get; }
 
     protected abstract bool PassesRound(BigInteger value, BigInteger witness);
@@ -56,10 +48,6 @@ public abstract class PrimalityTestBase : IPrimalityTest
         return true;
     }
 
-    /// <summary>
-    /// Uniformly chooses a witness in [2, value - 2] by rejection sampling.
-    /// Can be overridden for repeatable tests.
-    /// </summary>
     protected virtual BigInteger ChooseWitness(BigInteger value)
     {
         return UniformBigInteger.Below(value - 3) + 2;
