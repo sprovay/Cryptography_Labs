@@ -5,7 +5,7 @@ namespace CryptographyLab2;
 public class MillerRabinPrimalityTest(NumberTheoryService numberTheory)
     : PrimalityTestBase(numberTheory)
 {
-    protected override double SingleRoundErrorBound => 0.25;
+    protected override double SingleRoundPlanningFactor => 0.25;
 
     protected override bool PassesRound(BigInteger value, BigInteger witness)
     {

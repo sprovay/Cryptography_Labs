@@ -5,7 +5,7 @@ namespace CryptographyLab2;
 public class SolovayStrassenPrimalityTest(NumberTheoryService numberTheory)
     : PrimalityTestBase(numberTheory)
 {
-    protected override double SingleRoundErrorBound => 0.5;
+    protected override double SingleRoundPlanningFactor => 0.5;
 
     protected override bool PassesRound(BigInteger value, BigInteger witness)
     {

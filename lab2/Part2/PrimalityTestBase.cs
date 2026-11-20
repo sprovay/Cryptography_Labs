@@ -10,8 +10,7 @@ public abstract class PrimalityTestBase : IPrimalityTest
     }
 
     protected NumberTheoryService NumberTheory { get; }
-
-    protected abstract double SingleRoundErrorBound { get; }
+    protected abstract double SingleRoundPlanningFactor { get; }
 
     protected abstract bool PassesRound(BigInteger value, BigInteger witness);
 
@@ -28,12 +27,12 @@ public abstract class PrimalityTestBase : IPrimalityTest
         if (value == 2 || value == 3) return true;
         if (value.IsEven) return false;
 
-        double errorBound = SingleRoundErrorBound;
-        if (double.IsNaN(errorBound) || errorBound <= 0 || errorBound >= 1)
-            throw new InvalidOperationException("The per-round error bound must be in (0, 1).");
+        double planningFactor = SingleRoundPlanningFactor;
+        if (double.IsNaN(planningFactor) || planningFactor <= 0 || planningFactor >= 1)
+            throw new InvalidOperationException("The per-round planning factor must be in (0, 1).");
 
-        double remainingError = 1.0 - minimumProbability;
-        double currentError = 1.0;
+        double targetFactor = 1.0 - minimumProbability;
+        double currentFactor = 1.0;
         do
         {
             BigInteger witness = ChooseWitness(value);
@@ -41,9 +40,9 @@ public abstract class PrimalityTestBase : IPrimalityTest
                 throw new InvalidOperationException("The witness must be in [2, value - 2].");
 
             if (!PassesRound(value, witness)) return false;
-            currentError *= errorBound;
+            currentFactor *= planningFactor;
         }
-        while (currentError > remainingError);
+        while (currentFactor > targetFactor);
 
         return true;
     }

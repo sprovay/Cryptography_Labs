@@ -164,7 +164,7 @@ public class PrimalityTestTests
     {
         public int RoundCount { get; private set; }
 
-        protected override double SingleRoundErrorBound => 0.5;
+        protected override double SingleRoundPlanningFactor => 0.5;
 
         protected override BigInteger ChooseWitness(BigInteger value) => 2;
 
