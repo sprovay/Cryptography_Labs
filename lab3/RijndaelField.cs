@@ -17,12 +17,10 @@ internal sealed class RijndaelField
     {
         Polynomials.ValidateModulus(modulus);
         _modulus = modulus;
-        _forwardSubstitution = new Lazy<byte[]>(BuildForwardSubstitution);
-        _inverseSubstitution = new Lazy<byte[]>(BuildInverseSubstitution);
-        _forwardProducts = new Lazy<byte[][]>(() => BuildProducts([2, 3, 1, 1]));
-        // Products of the forward and inverse coefficients have degree at most four.
-        // Their inverse matrix identity therefore holds for every degree-eight modulus.
-        _inverseProducts = new Lazy<byte[][]>(() => BuildProducts([14, 11, 13, 9]));
+        _forwardSubstitution = new(() => BuildTable(SubstituteForward));
+        _inverseSubstitution = new(() => BuildTable(SubstituteInverse));
+        _forwardProducts = new(() => BuildProducts([2, 3, 1, 1]));
+        _inverseProducts = new(() => BuildProducts([14, 11, 13, 9]));
     }
 
     internal static RijndaelField ForModulus(byte modulus) =>
@@ -38,48 +36,32 @@ internal sealed class RijndaelField
     internal byte[][] GetMixProducts(bool inverse) =>
         inverse ? _inverseProducts.Value : _forwardProducts.Value;
 
-    private byte[] BuildForwardSubstitution()
+    private byte SubstituteForward(byte value)
     {
-        var substitution = new byte[256];
-        for (int value = 0; value < substitution.Length; value++)
-        {
-            byte inverse = InverseOrZero((byte)value);
-            substitution[value] = (byte)(inverse ^ RotateLeft(inverse, 1) ^
-                RotateLeft(inverse, 2) ^ RotateLeft(inverse, 3) ^ RotateLeft(inverse, 4) ^ 0x63);
-        }
-
-        return substitution;
+        byte inverse = InverseOrZero(value);
+        return (byte)(inverse ^ RotateLeft(inverse, 1) ^ RotateLeft(inverse, 2) ^
+            RotateLeft(inverse, 3) ^ RotateLeft(inverse, 4) ^ 0x63);
     }
 
-    private byte[] BuildInverseSubstitution()
+    private byte SubstituteInverse(byte value)
     {
-        var substitution = new byte[256];
-        for (int value = 0; value < substitution.Length; value++)
-        {
-            byte input = (byte)value;
-            byte inverseAffine = (byte)(RotateLeft(input, 1) ^ RotateLeft(input, 3) ^
-                RotateLeft(input, 6) ^ 0x05);
-            substitution[value] = InverseOrZero(inverseAffine);
-        }
-
-        return substitution;
+        byte inverseAffine = (byte)(RotateLeft(value, 1) ^ RotateLeft(value, 3) ^
+            RotateLeft(value, 6) ^ 0x05);
+        return InverseOrZero(inverseAffine);
     }
 
-    private byte[][] BuildProducts(byte[] coefficients)
-    {
-        var products = new byte[coefficients.Length][];
-        for (int index = 0; index < coefficients.Length; index++)
-        {
-            var row = new byte[256];
-            for (int value = 0; value < row.Length; value++)
-            {
-                row[value] = Multiply(coefficients[index], (byte)value);
-            }
+    private byte[][] BuildProducts(byte[] coefficients) =>
+        coefficients.Select(coefficient => BuildTable(value => Multiply(coefficient, value))).ToArray();
 
-            products[index] = row;
+    private static byte[] BuildTable(Func<byte, byte> calculate)
+    {
+        var table = new byte[256];
+        for (int value = 0; value < table.Length; value++)
+        {
+            table[value] = calculate((byte)value);
         }
 
-        return products;
+        return table;
     }
 
     private byte InverseOrZero(byte value) => value == 0 ? (byte)0 : Polynomials.Inverse(value, _modulus);

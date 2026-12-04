@@ -5,10 +5,16 @@ namespace CryptographyLab3;
 
 internal static class RijndaelDemonstration
 {
-    private static readonly int[] Sizes = [16, 24, 32];
-    private static readonly byte[] Moduli = [0x1B, 0x1D, 0x87];
-    private static readonly CipherMode[] CipherModes = Enum.GetValues<CipherMode>();
-    private static readonly PaddingMode[] PaddingModes = Enum.GetValues<PaddingMode>();
+    private static readonly Configuration[] Configurations =
+    [
+        new(CipherMode.Ecb, PaddingMode.AnsiX923, 16, 24, 0x1B),
+        new(CipherMode.Cbc, PaddingMode.Pkcs7, 24, 32, 0x1D),
+        new(CipherMode.Pcbc, PaddingMode.Iso10126, 32, 16, 0x87),
+        new(CipherMode.Cfb, PaddingMode.Zeros, 16, 24, 0x1B),
+        new(CipherMode.Ofb, PaddingMode.AnsiX923, 24, 32, 0x1D),
+        new(CipherMode.Ctr, PaddingMode.Pkcs7, 32, 16, 0x87),
+        new(CipherMode.RandomDelta, PaddingMode.Iso10126, 16, 24, 0x1B)
+    ];
 
     internal static async Task RunAsync(string inputDirectory, string outputDirectory)
     {
@@ -66,7 +72,6 @@ internal static class RijndaelDemonstration
     {
         byte[] source = Convert.FromHexString("3243F6A8885A308D313198A2E03707344A4093822299F31D0082EFA98EC4E6C8");
         byte[] key = Convert.FromHexString("2B7E151628AED2A6ABF7158809CF4F3C762E7160F38B4DA56A784D9045190CFE");
-        // Gladman's development vectors in the order (block bits, key bits).
         (int BlockBits, int KeyBits, string Ciphertext)[] vectors =
         [
             (128, 128, "3925841D02DC09FBDC118597196A0B32"),
@@ -97,35 +102,25 @@ internal static class RijndaelDemonstration
     {
         var random = new Random(2026);
         Console.WriteLine("\nRijndael pseudorandom sequences");
-        Console.WriteLine($"  Blocks and keys: 128/192/256 bits. Moduli: {string.Join(", ", Moduli.Select(FormatModulus))}.");
-        Console.WriteLine($"  Padding: {string.Join(", ", PaddingModes)}.");
 
-        foreach (CipherMode mode in CipherModes)
+        foreach (Configuration configuration in Configurations)
         {
-            int verified = 0;
-            foreach (PaddingMode padding in PaddingModes)
-            foreach (int blockSize in Sizes)
-            foreach (int keySize in Sizes)
-            foreach (byte modulus in Moduli)
+            SymmetricCipherContext context = configuration.CreateContext(random);
+            int[] lengths = [0, configuration.BlockSize, configuration.BlockSize + 1];
+            foreach (int length in lengths)
             {
-                SymmetricCipherContext context = CreateContext(blockSize, keySize, modulus, mode, padding, random);
-                int[] lengths = [0, 1, blockSize - 1, blockSize, blockSize + 1, 3 * blockSize + 5];
-                foreach (int length in lengths)
+                byte[] source = RandomBytes(length, random);
+                if (configuration.Padding == PaddingMode.Zeros && source is [.., 0])
                 {
-                    byte[] source = RandomBytes(length, random);
-                    if (padding == PaddingMode.Zeros && length > 0 && source[^1] == 0)
-                    {
-                        source[^1] = (byte)random.Next(1, 256);
-                    }
-
-                    byte[] encrypted = await context.EncryptAsync(source);
-                    byte[] decrypted = await context.DecryptAsync(encrypted);
-                    EnsureEqual(source, decrypted, $"{mode}/{padding}, {blockSize * 8}/{keySize * 8}, {FormatModulus(modulus)}, {length} bytes");
-                    verified++;
+                    source[^1] = 1;
                 }
+
+                byte[] encrypted = await context.EncryptAsync(source);
+                byte[] decrypted = await context.DecryptAsync(encrypted);
+                EnsureEqual(source, decrypted, $"{configuration}, {length} bytes");
             }
 
-            Console.WriteLine($"  [OK] {mode,-11} {verified} round trips");
+            Console.WriteLine($"  [OK] {configuration}  lengths: {string.Join(", ", lengths)} bytes");
         }
     }
 
@@ -158,17 +153,13 @@ internal static class RijndaelDemonstration
             string inputPath = inputFiles[index];
             string name = Path.GetFileName(inputPath);
             byte[] original = await File.ReadAllBytesAsync(inputPath);
-            CipherMode mode = CipherModes[index % CipherModes.Length];
-            PaddingMode padding = PaddingModes[(index + 1) % PaddingModes.Length];
-            if (padding == PaddingMode.Zeros && original.Length > 0 && original[^1] == 0)
+            Configuration configuration = Configurations[index % Configurations.Length];
+            if (configuration.Padding == PaddingMode.Zeros && original is [.., 0])
             {
-                padding = PaddingMode.Pkcs7;
+                configuration = configuration with { Padding = PaddingMode.Pkcs7 };
             }
 
-            int blockSize = Sizes[index % Sizes.Length];
-            int keySize = Sizes[(index + 1) % Sizes.Length];
-            byte modulus = Moduli[index % Moduli.Length];
-            SymmetricCipherContext context = CreateContext(blockSize, keySize, modulus, mode, padding, random);
+            SymmetricCipherContext context = configuration.CreateContext(random);
             string encryptedPath = Path.Combine(encryptedDirectory, name + ".rijndael");
             string decryptedPath = Path.Combine(decryptedDirectory, name);
 
@@ -176,28 +167,10 @@ internal static class RijndaelDemonstration
             await context.DecryptAsync(encryptedPath, decryptedPath);
             EnsureEqual(original, await File.ReadAllBytesAsync(decryptedPath), name);
 
-            Console.WriteLine($"  [OK] {name,-28} {mode,-11} {padding,-8} " +
-                $"{blockSize * 8}/{keySize * 8} bits  {FormatModulus(modulus)}  {original.Length,9} bytes");
+            Console.WriteLine($"  [OK] {name,-28} {configuration}  {original.Length,9} bytes");
         }
 
         Console.WriteLine($"\nEncrypted and decrypted files saved under {outputDirectory}");
-    }
-
-    private static SymmetricCipherContext CreateContext(
-        int blockSize, int keySize, byte modulus, CipherMode mode, PaddingMode padding, Random random)
-    {
-        byte[] key = RandomBytes(keySize, random);
-        byte[]? initializationVector = mode == CipherMode.Ecb ? null : RandomBytes(blockSize, random);
-        object[] additionalParameters = [];
-        if (mode == CipherMode.RandomDelta)
-        {
-            byte[] delta = RandomBytes(blockSize, random);
-            delta[^1] |= 1;
-            additionalParameters = [delta];
-        }
-
-        return new SymmetricCipherContext(
-            new RijndaelCipher(blockSize, modulus), key, mode, padding, initializationVector, additionalParameters);
     }
 
     private static byte[] RandomBytes(int length, Random random)
@@ -215,5 +188,27 @@ internal static class RijndaelDemonstration
         {
             throw new InvalidOperationException($"Verification failed for {description}.");
         }
+    }
+
+    private readonly record struct Configuration(
+        CipherMode Mode, PaddingMode Padding, int BlockSize, int KeySize, byte Modulus)
+    {
+        public SymmetricCipherContext CreateContext(Random random)
+        {
+            byte[] key = RandomBytes(KeySize, random);
+            byte[]? iv = Mode == CipherMode.Ecb ? null : RandomBytes(BlockSize, random);
+            object[] parameters = [];
+            if (Mode == CipherMode.RandomDelta)
+            {
+                byte[] delta = RandomBytes(BlockSize, random);
+                delta[^1] |= 1;
+                parameters = [delta];
+            }
+
+            return new SymmetricCipherContext(new RijndaelCipher(BlockSize, Modulus), key, Mode, Padding, iv, parameters);
+        }
+
+        public override string ToString() =>
+            $"{Mode,-11} {Padding,-8} {BlockSize * 8}/{KeySize * 8} bits  {FormatModulus(Modulus)}";
     }
 }

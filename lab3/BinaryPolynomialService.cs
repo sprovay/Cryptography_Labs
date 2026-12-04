@@ -2,7 +2,6 @@ using System.Numerics;
 
 namespace CryptographyLab3;
 
-/// <summary>Operations on binary polynomials and elements of GF(2^8).</summary>
 public sealed class BinaryPolynomialService
 {
     private const int LeadingModulusBit = 1 << 8;
@@ -24,7 +23,6 @@ public sealed class BinaryPolynomialService
             throw new DivideByZeroException("Zero has no multiplicative inverse.");
         }
 
-        // The nonzero elements of GF(2^8) form a group of order 255.
         byte result = 1;
         byte power = element;
         for (int exponent = 254; exponent > 0; exponent >>= 1)
@@ -40,56 +38,35 @@ public sealed class BinaryPolynomialService
         return result;
     }
 
-    /// <summary>Tests the polynomial x^8 plus the coefficients encoded in modulus.</summary>
     public bool IsIrreducible(byte modulus) => IrreducibleModuli.Contains(modulus);
 
     public IReadOnlyList<byte> GetIrreducibleModuli() => IrreducibleModuli;
 
-    /// <summary>
-    /// Factors a positive coefficient bit mask over GF(2), including repeated factors.
-    /// The unit polynomial 1 has an empty factorization.
-    /// </summary>
     public IReadOnlyList<BigInteger> Factor(BigInteger polynomial)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(polynomial);
 
         var factors = new List<BigInteger>();
-        var pending = new Stack<(BigInteger Polynomial, int Multiplicity)>();
-        pending.Push((polynomial, 1));
-
-        while (pending.TryPop(out var item))
+        for (BigInteger divisor = 2; Degree(divisor) <= Degree(polynomial) / 2; divisor++)
         {
-            (BigInteger current, int multiplicity) = item;
-            if (current.IsOne)
+            while (true)
             {
-                continue;
-            }
-
-            BigInteger derivative = Derivative(current);
-            if (derivative.IsZero)
-            {
-                pending.Push((SquareRoot(current), checked(multiplicity * 2)));
-                continue;
-            }
-
-            BigInteger commonFactor = GreatestCommonDivisor(current, derivative);
-            if (!commonFactor.IsOne)
-            {
-                pending.Push((commonFactor, multiplicity));
-                pending.Push((Divide(current, commonFactor, out _), multiplicity));
-                continue;
-            }
-
-            foreach (BigInteger factor in FactorSquareFree(current))
-            {
-                for (int copy = 0; copy < multiplicity; copy++)
+                BigInteger quotient = Divide(polynomial, divisor, out BigInteger remainder);
+                if (!remainder.IsZero)
                 {
-                    factors.Add(factor);
+                    break;
                 }
+
+                factors.Add(divisor);
+                polynomial = quotient;
             }
         }
 
-        factors.Sort();
+        if (!polynomial.IsOne)
+        {
+            factors.Add(polynomial);
+        }
+
         return factors.AsReadOnly();
     }
 
@@ -143,8 +120,6 @@ public sealed class BinaryPolynomialService
 
     private static bool HasSmallDivisor(int polynomial)
     {
-        // A reducible degree-eight polynomial has a factor of degree at most four.
-        // The caller already excluded multiples of x, so only odd masks are needed.
         for (int divisor = 3; divisor < (1 << 5); divisor += 2)
         {
             Divide(polynomial, divisor, out BigInteger remainder);
@@ -155,108 +130,6 @@ public sealed class BinaryPolynomialService
         }
 
         return false;
-    }
-
-    private static List<BigInteger> FactorSquareFree(BigInteger polynomial)
-    {
-        var factors = new List<BigInteger> { polynomial };
-        foreach (BigInteger basisVector in BerlekampBasis(polynomial))
-        {
-            // On each irreducible factor a fixed point of squaring is either 0 or 1.
-            if (basisVector.IsOne)
-            {
-                continue;
-            }
-
-            int factorCount = factors.Count;
-            for (int index = 0; index < factorCount; index++)
-            {
-                BigInteger factor = factors[index];
-                BigInteger common = GreatestCommonDivisor(factor, basisVector);
-                if (!common.IsOne && common != factor)
-                {
-                    factors[index] = common;
-                    factors.Add(Divide(factor, common, out _));
-                }
-            }
-        }
-
-        return factors;
-    }
-
-    private static IEnumerable<BigInteger> BerlekampBasis(BigInteger polynomial)
-    {
-        int degree = Degree(polynomial);
-        var images = new BigInteger[degree];
-        var preimages = new BigInteger[degree];
-        BigInteger reducedSquare = BigInteger.One;
-
-        // Reduce the columns of the map g -> (g^2 - g) mod polynomial over GF(2).
-        for (int index = 0; index < degree; index++)
-        {
-            BigInteger preimage = BigInteger.One << index;
-            BigInteger image = reducedSquare ^ preimage;
-            while (!image.IsZero)
-            {
-                int pivot = Degree(image);
-                if (images[pivot].IsZero)
-                {
-                    images[pivot] = image;
-                    preimages[pivot] = preimage;
-                    break;
-                }
-
-                image ^= images[pivot];
-                preimage ^= preimages[pivot];
-            }
-
-            if (image.IsZero)
-            {
-                yield return preimage;
-            }
-
-            Divide(reducedSquare << 2, polynomial, out reducedSquare);
-        }
-    }
-
-    private static BigInteger Derivative(BigInteger polynomial)
-    {
-        BigInteger derivative = BigInteger.Zero;
-        for (int exponent = 0; !polynomial.IsZero; exponent += 2, polynomial >>= 2)
-        {
-            if ((polynomial & 2) != 0)
-            {
-                derivative |= BigInteger.One << exponent;
-            }
-        }
-
-        return derivative;
-    }
-
-    private static BigInteger SquareRoot(BigInteger polynomial)
-    {
-        BigInteger root = BigInteger.Zero;
-        for (int exponent = 0; !polynomial.IsZero; exponent++, polynomial >>= 2)
-        {
-            if (!polynomial.IsEven)
-            {
-                root |= BigInteger.One << exponent;
-            }
-        }
-
-        return root;
-    }
-
-    private static BigInteger GreatestCommonDivisor(BigInteger left, BigInteger right)
-    {
-        while (!right.IsZero)
-        {
-            Divide(left, right, out BigInteger remainder);
-            left = right;
-            right = remainder;
-        }
-
-        return left;
     }
 
     private static BigInteger Divide(
