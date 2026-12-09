@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseAppHost>false</UseAppHost>
+    <AllowMissingPrunePackageData>true</AllowMissingPrunePackageData>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../lab1/lab1.csproj" />
+    <ProjectReference Include="../lab2/lab2.csproj" />
+    <ProjectReference Include="../lab3/lab3.csproj" />
+  </ItemGroup>
+
+</Project>
