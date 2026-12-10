@@ -5,33 +5,25 @@ using System.Numerics;
 using System.Text;
 using CryptographyLab1;
 using CryptographyLab3;
-
 using CryptographyLab4;
-
-const string Usage = "Usage: lab4 [dh]";
 
 try
 {
-    switch (args)
+    if (args is [DiffieHellmanDemo.BobCommand])
     {
-        case []:
-        case ["dh"]:
-            await DiffieHellmanDemo.RunAliceAsync();
-            return 0;
-
-        case [DiffieHellmanDemo.BobCommand]:
-            await DiffieHellmanDemo.RunBobAsync();
-            return 0;
-
-        case ["--help"]:
-        case ["-h"]:
-            Console.WriteLine(Usage);
-            return 0;
-
-        default:
-            Console.Error.WriteLine(Usage);
-            return 2;
+        await DiffieHellmanDemo.RunBobAsync();
     }
+    else if (args.Length == 0)
+    {
+        await DiffieHellmanDemo.RunAliceAsync();
+    }
+    else
+    {
+        Console.Error.WriteLine("Run lab4 without arguments.");
+        return 2;
+    }
+
+    return 0;
 }
 catch (Exception exception) when (exception is IOException or ArgumentException or InvalidOperationException
     or InvalidDataException or FormatException or Win32Exception)
