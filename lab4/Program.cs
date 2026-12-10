@@ -5,11 +5,10 @@ using System.Numerics;
 using System.Text;
 using CryptographyLab1;
 using CryptographyLab3;
+
 using CryptographyLab4;
 
-const string Message = "Сообщение после обмена Диффи–Хеллмана.";
-const string PeerCommand = "dh-peer";
-const int MaximumLimit = 100_000;
+const string Usage = "Usage: lab4 [dh]";
 
 try
 {
@@ -17,33 +16,20 @@ try
     {
         case []:
         case ["dh"]:
-            await RunAliceAsync();
+            await DiffieHellmanDemo.RunAliceAsync();
             return 0;
 
-        case [PeerCommand]:
-            await RunBobAsync();
-            return 0;
-
-        case ["roots", ..] when args.Length <= 3:
-            int limit = MaximumLimit;
-            if (args.Length >= 2 &&
-                (!int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out limit) ||
-                 limit < 2 || limit > MaximumLimit))
-            {
-                Console.Error.WriteLine($"The limit must be between 2 and {MaximumLimit}.");
-                return 2;
-            }
-
-            WriteRoots(limit, args.Length == 3 ? args[2] : "answer.txt");
+        case [DiffieHellmanDemo.BobCommand]:
+            await DiffieHellmanDemo.RunBobAsync();
             return 0;
 
         case ["--help"]:
         case ["-h"]:
-            PrintUsage(Console.Out);
+            Console.WriteLine(Usage);
             return 0;
 
         default:
-            PrintUsage(Console.Error);
+            Console.Error.WriteLine(Usage);
             return 2;
     }
 }
@@ -54,141 +40,113 @@ catch (Exception exception) when (exception is IOException or ArgumentException 
     return 1;
 }
 
-static void PrintUsage(TextWriter output)
+internal static class DiffieHellmanDemo
 {
-    output.WriteLine("Usage: lab4 [dh | roots [limit] [output-file]]");
-    output.WriteLine("With no arguments, run the two-process Diffie–Hellman demo.");
-    output.WriteLine($"The roots command defaults to limit {MaximumLimit} and answer.txt.");
-}
+    internal const string BobCommand = "dh-peer";
+    private const string Message = "Сообщение после обмена Диффи–Хеллмана.";
 
-static void WriteRoots(int limit, string outputFile)
-{
-    var service = new PrimitiveRootService();
-    string outputPath = Path.GetFullPath(outputFile);
-    long totalRoots = 0;
-    using (var output = new StreamWriter(outputPath, append: false, new UTF8Encoding(false), bufferSize: 64 * 1024))
+    internal static async Task RunAliceAsync()
     {
-        for (int modulus = 2; modulus <= limit; modulus++)
+        using Process bob = StartBob();
+        using StreamWriter toBob = bob.StandardInput;
+        using StreamReader fromBob = bob.StandardOutput;
+        toBob.AutoFlush = true;
+
+        Console.WriteLine($"Diffie–Hellman p = {DiffieHellmanParticipant.Modulus}, g = {DiffieHellmanParticipant.Generator}");
+        Console.WriteLine($"Alice PID {Environment.ProcessId}, Bob PID {bob.Id}");
+
+        BigInteger secret = Exchange(fromBob, toBob);
+        byte[] message = Encoding.UTF8.GetBytes(Message);
+        foreach (var (name, cipher, key) in CreateCiphers(secret))
         {
-            output.Write(modulus.ToString(CultureInfo.InvariantCulture));
-            output.Write(':');
-            bool hasRoots = false;
-            foreach (BigInteger root in service.FindAll(modulus))
+            var iv = new byte[cipher.BlockSize];
+            Random.Shared.NextBytes(iv);
+            var context = new SymmetricCipherContext(cipher, key, CipherMode.Cbc, PaddingMode.Pkcs7, iv);
+            byte[] ciphertext = await context.EncryptAsync(message);
+
+            toBob.WriteLine(Convert.ToHexString(iv));
+            toBob.WriteLine(Convert.ToHexString(ciphertext));
+            if (fromBob.ReadLine() != "OK")
             {
-                output.Write(' ');
-                output.Write(root.ToString(CultureInfo.InvariantCulture));
-                hasRoots = true;
-                totalRoots++;
+                throw new InvalidDataException($"Bob did not confirm decryption with {name}.");
             }
 
-            if (!hasRoots)
+            Console.WriteLine($"  [OK] {name} CBC/PKCS#7");
+        }
+
+        await bob.WaitForExitAsync();
+        if (bob.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"Bob exited with code {bob.ExitCode}.");
+        }
+
+        Console.WriteLine($"  Bob recovered: {Message}");
+    }
+
+    internal static async Task RunBobAsync()
+    {
+        BigInteger secret = Exchange(Console.In, Console.Out);
+        byte[] message = Encoding.UTF8.GetBytes(Message);
+        foreach (var (name, cipher, key) in CreateCiphers(secret))
+        {
+            byte[] iv = Convert.FromHexString(ReadLine(Console.In));
+            byte[] ciphertext = Convert.FromHexString(ReadLine(Console.In));
+            var context = new SymmetricCipherContext(cipher, key, CipherMode.Cbc, PaddingMode.Pkcs7, iv);
+            byte[] plaintext = await context.DecryptAsync(ciphertext);
+            if (!plaintext.AsSpan().SequenceEqual(message))
             {
-                output.Write(" нет корней");
+                throw new InvalidDataException($"Bob recovered different bytes with {name}.");
             }
 
-            output.WriteLine();
+            Console.WriteLine("OK");
+            Console.Out.Flush();
         }
     }
 
-    Console.WriteLine($"[OK] Found {totalRoots} roots for {limit - 1} checked moduli.");
-    Console.WriteLine($"Results saved to {outputPath}");
-}
-
-static async Task RunAliceAsync()
-{
-    using Process bob = StartPeer();
-    using StreamWriter toBob = bob.StandardInput;
-    using StreamReader fromBob = bob.StandardOutput;
-    Console.WriteLine($"Diffie–Hellman ffdhe2048, Alice PID {Environment.ProcessId}, Bob PID {bob.Id}");
-
-    byte[] secret = await ExchangeAsync(fromBob, toBob);
-    byte[] message = Encoding.UTF8.GetBytes(Message);
-    foreach (var (name, cipher, key) in Ciphers(secret))
+    private static BigInteger Exchange(TextReader input, TextWriter output)
     {
-        var iv = new byte[cipher.BlockSize];
-        DiffieHellmanParticipant.FillRandomBytes(iv);
-        var context = new SymmetricCipherContext(cipher, key, CipherMode.Cbc, PaddingMode.Pkcs7, iv);
-        byte[] ciphertext = await context.EncryptAsync(message);
+        var participant = new DiffieHellmanParticipant();
+        output.WriteLine(participant.PublicValue.ToString(CultureInfo.InvariantCulture));
+        output.Flush();
 
-        await toBob.WriteLineAsync(Convert.ToHexString(iv));
-        await toBob.WriteLineAsync(Convert.ToHexString(ciphertext));
-        await toBob.FlushAsync();
-        if (await fromBob.ReadLineAsync() != "OK")
+        var peerValue = BigInteger.Parse(ReadLine(input), NumberStyles.None, CultureInfo.InvariantCulture);
+        return participant.Agree(peerValue);
+    }
+
+    private static (string Name, ISymmetricCipher Cipher, byte[] Key)[] CreateCiphers(BigInteger secret)
+    {
+        var desKey = new byte[8];
+        desKey[0] = (byte)(secret << 1);
+        var rijndaelKey = new byte[16];
+        rijndaelKey[0] = (byte)secret;
+
+        return
+        [
+            ("DES", new DesCipher(), desKey),
+            ("Rijndael-128", new RijndaelCipher(16), rijndaelKey)
+        ];
+    }
+
+    private static string ReadLine(TextReader input) =>
+        input.ReadLine() ?? throw new EndOfStreamException("The peer closed the pipe before sending a message.");
+
+    private static Process StartBob()
+    {
+        string executable = Environment.ProcessPath
+            ?? throw new InvalidOperationException("The current executable path is unavailable.");
+        var startInfo = new ProcessStartInfo(executable)
         {
-            throw new InvalidDataException($"Bob did not confirm decryption with {name}.");
-        }
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true
+        };
 
-        Console.WriteLine($"  [OK] {name} CBC/PKCS#7");
-    }
-
-    await bob.WaitForExitAsync();
-    if (bob.ExitCode != 0)
-    {
-        throw new InvalidOperationException($"Bob exited with code {bob.ExitCode}.");
-    }
-
-    Console.WriteLine($"  Bob recovered: {Message}");
-}
-
-static async Task RunBobAsync()
-{
-    byte[] secret = await ExchangeAsync(Console.In, Console.Out);
-    byte[] message = Encoding.UTF8.GetBytes(Message);
-    foreach (var (name, cipher, key) in Ciphers(secret))
-    {
-        byte[] iv = await ReadHexAsync(Console.In);
-        byte[] ciphertext = await ReadHexAsync(Console.In);
-        var context = new SymmetricCipherContext(cipher, key, CipherMode.Cbc, PaddingMode.Pkcs7, iv);
-        byte[] plaintext = await context.DecryptAsync(ciphertext);
-        if (!plaintext.AsSpan().SequenceEqual(message))
+        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException($"Bob recovered different bytes with {name}.");
+            startInfo.ArgumentList.Add(typeof(DiffieHellmanDemo).Assembly.Location);
         }
 
-        await Console.Out.WriteLineAsync("OK");
-        await Console.Out.FlushAsync();
+        startInfo.ArgumentList.Add(BobCommand);
+        return Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start Bob.");
     }
-}
-
-static async Task<byte[]> ExchangeAsync(TextReader input, TextWriter output)
-{
-    var participant = new DiffieHellmanParticipant();
-    await output.WriteLineAsync(Convert.ToHexString(DiffieHellmanParticipant.EncodeValue(participant.PublicValue)));
-    await output.FlushAsync();
-
-    var peerValue = DiffieHellmanParticipant.DecodeValue(await ReadHexAsync(input));
-    return DiffieHellmanParticipant.EncodeValue(participant.Agree(peerValue));
-}
-
-static (string Name, ISymmetricCipher Cipher, byte[] Key)[] Ciphers(byte[] secret) =>
-[
-    ("DES", new DesCipher(), secret[..8]),
-    ("Rijndael-128", new RijndaelCipher(16), secret[8..24])
-];
-
-static async Task<byte[]> ReadHexAsync(TextReader input)
-{
-    string line = await input.ReadLineAsync()
-        ?? throw new EndOfStreamException("The peer closed the pipe before sending a message.");
-    return Convert.FromHexString(line);
-}
-
-static Process StartPeer()
-{
-    string executable = Environment.ProcessPath
-        ?? throw new InvalidOperationException("The current executable path is unavailable.");
-    var startInfo = new ProcessStartInfo(executable)
-    {
-        UseShellExecute = false,
-        RedirectStandardInput = true,
-        RedirectStandardOutput = true
-    };
-
-    if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-    {
-        startInfo.ArgumentList.Add(typeof(Program).Assembly.Location);
-    }
-
-    startInfo.ArgumentList.Add(PeerCommand);
-    return Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start Bob.");
 }

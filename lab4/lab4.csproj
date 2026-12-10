@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="CryptographyLab4.Tests/**/*.cs" />
     <ProjectReference Include="../lab1/lab1.csproj" />
     <ProjectReference Include="../lab2/lab2.csproj" />
     <ProjectReference Include="../lab3/lab3.csproj" />
