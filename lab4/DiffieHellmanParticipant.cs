@@ -6,7 +6,7 @@ namespace CryptographyLab4;
 public sealed class DiffieHellmanParticipant
 {
     internal const int ValueSize = 256;
-    private static readonly BigInteger Modulus = new(Convert.FromHexString(
+    private static readonly BigInteger Modulus = new(Convert.FromHexString( // RFC 79719
         "FFFFFFFFFFFFFFFFADF85458A2BB4A9AAFDC5620273D3CF1" +
         "D8B9C583CE2D3695A9E13641146433FBCC939DCE249B3EF9" +
         "7D2FE363630C75D8F681B202AEC4617AD3DF1ED5D5FD6561" +
